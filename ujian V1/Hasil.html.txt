@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Hasil Ujian - Sistem Ujian Online</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gradient-to-br from-green-500 to-blue-600 min-h-screen flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl p-8">
+    <div class="text-center mb-8">
+      <div id="iconContainer" class="w-24 h-24 rounded-full flex items-center justify-center mx-auto mb-4">
+        </div>
+      <h1 class="text-3xl font-bold text-gray-800 mb-2">Ujian Selesai!</h1>
+      <p class="text-gray-600">Berikut adalah hasil ujian Anda</p>
+    </div>
+
+    <div class="bg-gray-50 rounded-xl p-6 mb-6">
+      <div class="grid grid-cols-2 gap-4">
+        <div>
+          <p class="text-sm text-gray-600">Nama Peserta</p>
+          <p class="font-semibold text-gray-800" id="namaPeserta">-</p>
+        </div>
+        <div>
+          <p class="text-sm text-gray-600">Nomor Peserta</p>
+          <p class="font-semibold text-gray-800" id="noPeserta">-</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="bg-gradient-to-r from-blue-500 to-purple-600 rounded-xl p-6 text-white mb-6">
+      <div class="text-center">
+        <p class="text-lg mb-2">Nilai Anda</p>
+        <p class="text-6xl font-bold mb-4" id="nilaiAkhir">0</p>
+        <div class="flex justify-center gap-8 text-sm">
+          <div>
+            <p class="opacity-90">Benar</p>
+            <p class="text-2xl font-bold" id="jumlahBenar">0</p>
+          </div>
+          <div>
+            <p class="opacity-90">Salah</p>
+            <p class="text-2xl font-bold" id="jumlahSalah">0</p>
+          </div>
+          <div>
+            <p class="opacity-90">Total Soal</p>
+            <p class="text-2xl font-bold" id="totalSoal">0</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="statusKelulusan" class="rounded-xl p-6 mb-6 text-center">
+      </div>
+
+    <div class="mb-6">
+      <div class="flex justify-between text-sm text-gray-600 mb-2">
+        <span>Persentase Benar</span>
+        <span id="persentaseBenar">0%</span>
+      </div>
+      <div class="w-full bg-gray-200 rounded-full h-4">
+        <div id="progressBar" class="bg-green-500 h-4 rounded-full transition-all duration-1000" style="width: 0%"></div>
+      </div>
+    </div>
+
+    <div class="text-center">
+      <button 
+        onclick="window.print()" 
+        class="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 px-8 rounded-lg transition duration-200 transform hover:scale-105 mr-2"
+      >
+        🖨️ Cetak Hasil
+      </button>
+      <button 
+        onclick="logout()" 
+        class="bg-gray-500 hover:bg-gray-600 text-white font-semibold py-3 px-8 rounded-lg transition duration-200 transform hover:scale-105"
+      >
+        Logout
+      </button>
+    </div>
+
+    <div class="mt-8 pt-6 border-t border-gray-200 text-center text-sm text-gray-500">
+      <p>Terima kasih telah mengikuti ujian ini</p>
+      <p class="mt-1">Sistem Ujian Online © 2025</p>
+    </div>
+  </div>
+
+  <script>
+    // Fungsi baru untuk logout
+function logout() {
+    const sessionId = sessionStorage.getItem('sessionId');
+    
+    // 1. Hapus semua data sesi dari browser terlebih dahulu.
+    sessionStorage.clear();
+
+    // 2. Kirim permintaan untuk membersihkan sesi di server (tidak perlu menunggu balasan).
+    if (sessionId) {
+        google.script.run.clearSession(sessionId);
+    }
+
+    // 3. Langsung arahkan ke halaman Index menggunakan URL dari server.
+    window.top.location.href = '<?= ScriptApp.getService().getUrl() ?>';
+}
+
+    // Load hasil ujian
+    function loadHasil() {
+      // Periksa juga sessionId untuk keamanan
+      const sessionId = sessionStorage.getItem('sessionId');
+      const hasilData = sessionStorage.getItem('hasilUjian');
+      const pesertaData = sessionStorage.getItem('peserta');
+      
+      if (!sessionId || !hasilData || !pesertaData) {
+        google.script.run.withSuccessHandler(function(url) {
+          alert('Data ujian tidak lengkap atau sesi telah berakhir. Silakan login kembali.');
+          window.location.href = url + '?page=Index';
+        }).getScriptUrl();
+        return;
+      }
+      
+      const hasil = JSON.parse(hasilData);
+      const peserta = JSON.parse(pesertaData);
+      
+      // Tampilkan informasi peserta
+      document.getElementById('namaPeserta').textContent = peserta.nama;
+      document.getElementById('noPeserta').textContent = peserta.noPeserta;
+      
+      // Tampilkan hasil
+      document.getElementById('nilaiAkhir').textContent = hasil.nilai;
+      document.getElementById('jumlahBenar').textContent = hasil.benar;
+      document.getElementById('jumlahSalah').textContent = hasil.salah;
+      document.getElementById('totalSoal').textContent = hasil.totalSoal;
+      
+      // Hitung persentase
+      const persentase = (hasil.benar / hasil.totalSoal * 100).toFixed(1);
+      document.getElementById('persentaseBenar').textContent = persentase + '%';
+      
+      // Animasi progress bar
+      setTimeout(() => {
+        document.getElementById('progressBar').style.width = persentase + '%';
+      }, 100);
+
+      // Tentukan status kelulusan (KKM 65)
+      const statusDiv = document.getElementById('statusKelulusan');
+      const iconContainer = document.getElementById('iconContainer');
+      if (hasil.nilai >= 65) {
+        statusDiv.className = 'rounded-xl p-6 mb-6 text-center bg-green-100 border-2 border-green-500';
+        statusDiv.innerHTML = `
+          <p class="text-2xl font-bold text-green-700 mb-2">🎉 SELAMAT!</p>
+          <p class="text-green-600">Anda LULUS dengan nilai ${hasil.nilai}</p>
+        `;
+        iconContainer.className = 'bg-green-100 w-24 h-24 rounded-full flex items-center justify-center mx-auto mb-4';
+        iconContainer.innerHTML = `
+          <svg class="w-12 h-12 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+          </svg>
+        `;
+      } else {
+        statusDiv.className = 'rounded-xl p-6 mb-6 text-center bg-red-100 border-2 border-red-500';
+        statusDiv.innerHTML = `
+          <p class="text-2xl font-bold text-red-700 mb-2">Belum Lulus</p>
+          <p class="text-red-600">Nilai Anda ${hasil.nilai}, masih di bawah KKM (65)</p>
+          <p class="text-sm text-red-500 mt-2">Silakan hubungi administrator untuk ujian ulang</p>
+        `;
+        iconContainer.className = 'bg-red-100 w-24 h-24 rounded-full flex items-center justify-center mx-auto mb-4';
+        iconContainer.innerHTML = `
+          <svg class="w-12 h-12 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+          </svg>
+        `;
+      }
+    }
+
+    // Prevent back button
+    history.pushState(null, null, location.href);
+    window.onpopstate = function() {
+      history.go(1);
+    };
+
+    // Load hasil saat halaman dimuat
+    loadHasil();
+  </script>
+
+  <style>
+    @media print {
+      body {
+        background: white !important;
+      }
+      button, .footer-section { /* Sembunyikan tombol dan footer saat print */
+        display: none !important;
+      }
+      .main-content { /* Atur agar konten utama pas saat print */
+        box-shadow: none !important;
+        border: 1px solid #ccc;
+      }
+    }
+  </style>
+</body>
+</html>

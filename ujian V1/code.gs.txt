@@ -1,0 +1,359 @@
+// ==================== KONFIGURASI ====================
+const SPREADSHEET_ID = '1SlMiwAmUb3GrN2O9EswcWN_RMMdZbht4skwPZAFJxYE'; // Ganti dengan ID spreadsheet Anda
+const WAKTU_UJIAN = 30; // Waktu ujian dalam menit
+
+// ==================== FUNGSI UTAMA (ROUTING) ====================
+
+/**
+ * Fungsi utama yang menangani permintaan GET dan routing halaman.
+ */
+function doGet(e) {
+  const page = e.parameter.page || 'Index';
+  let template;
+  let title = 'Sistem Ujian Online';
+
+  if (page === 'Ujian' || page === 'Hasil') {
+    // Validasi sesi akan dilakukan di sisi klien.
+  }
+
+  switch (page) {
+    case 'Index':
+      template = HtmlService.createTemplateFromFile('Index');
+      title = 'Sistem Ujian Online';
+      template.errorMessage = e.parameter.error || null; // Menangkap pesan error dari URL
+      break;
+    case 'Ujian':
+      template = HtmlService.createTemplateFromFile('Ujian');
+      title = 'Ujian Berlangsung';
+      break;
+    case 'Hasil':
+      template = HtmlService.createTemplateFromFile('Hasil');
+      title = 'Hasil Ujian';
+      break;
+    default:
+      template = HtmlService.createTemplateFromFile('Index');
+      title = 'Sistem Ujian Online';
+      template.errorMessage = null;
+      break;
+  }
+
+  return template.evaluate()
+    .setTitle(title)
+    .addMetaTag("viewport", "width=device-width, initial-scale=1.0")
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
+    .setFaviconUrl('https://w7.pngwing.com/pngs/184/833/png-transparent-exam-test-checklist-online-learning-education-online-document-online-learning-icon.png');
+}
+
+/**
+ * Menyertakan konten file HTML lain.
+ */
+function include(filename) {
+  return HtmlService.createHtmlOutputFromFile(filename).getContent();
+}
+
+/**
+ * Mendapatkan URL web app.
+ */
+function getScriptUrl() {
+  return ScriptApp.getService().getUrl();
+}
+
+// ==================== FUNGSI MANAJEMEN SESI ====================
+
+function createSession(data) {
+  const sessionId = Utilities.getUuid();
+  const cache = CacheService.getUserCache();
+  cache.put(sessionId, JSON.stringify(data), 7200); // Sesi 2 jam
+  return sessionId;
+}
+
+function getUserSession(sessionId) {
+  try {
+    const cache = CacheService.getUserCache();
+    const sessionData = cache.get(sessionId);
+    if (sessionData) {
+      return { success: true, data: JSON.parse(sessionData) };
+    }
+    return { success: false, message: 'Sesi tidak ditemukan atau telah berakhir.' };
+  } catch(e) {
+    return { success: false, message: 'Error: ' + e.message };
+  }
+}
+
+function clearSession(sessionId) {
+  try {
+    const cache = CacheService.getUserCache();
+    cache.remove(sessionId);
+    return { success: true };
+  } catch(e) {
+    return { success: false, message: 'Error: ' + e.message };
+  }
+}
+
+// ==================== FUNGSI LOGIN & VALIDASI PIN ====================
+
+/**
+ * Fungsi untuk mengambil PIN Sesi dari sheet 'setting' (sel A2).
+ */
+function getSessionPin() {
+  try {
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const settingSheet = ss.getSheetByName('setting');
+    if (!settingSheet) {
+      return null; 
+    }
+    // Mengambil PIN dari sel A2
+    const pin = settingSheet.getRange('A2').getValue().toString().trim();
+    return pin;
+  } catch (e) {
+    Logger.log('Gagal mengambil PIN Sesi: ' + e.message);
+    return null; // Gagal mengambil PIN
+  }
+}
+
+/**
+ * Fungsi login yang telah diperbarui dengan validasi PIN.
+ * Menerima 3 parameter dari frontend: noPeserta, password, dan pinSesi.
+ */
+function login(noPeserta, password, pinSesi) {
+  try {
+    // 1. Ambil PIN yang benar dari Google Sheet
+    const correctPin = getSessionPin();
+    
+    // 2. LAKUKAN VALIDASI PIN TERLEBIH DAHULU
+    // Jika PIN dari sheet tidak ada, atau jika PIN yang dimasukkan pengguna tidak sama dengan PIN di sheet
+    if (!correctPin || pinSesi !== correctPin) {
+      // Langsung hentikan proses dan kirim pesan error
+      return {
+        success: false,
+        message: 'PIN Sesi yang Anda masukkan salah!'
+      };
+    }
+    
+    // 3. JIKA PIN BENAR, baru lanjutkan validasi peserta
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const sheetPeserta = ss.getSheetByName('peserta');
+    const data = sheetPeserta.getDataRange().getValues();
+    
+    for (let i = 1; i < data.length; i++) {
+      if (data[i][0] == noPeserta && data[i][2] == password) {
+        const status = data[i][3]; // Kolom status (D)
+        
+        // Cek jika status adalah 'selesai' ATAU 'tidak selesai'
+        if (status == 'selesai' || status == 'tidak selesai') {
+          return {
+            success: false,
+            message: 'Anda sudah pernah mengikuti ujian ini.'
+          };
+        }
+        
+        const userData = {
+          noPeserta: data[i][0],
+          nama: data[i][1],
+          rowIndex: i + 1
+        };
+        const sessionId = createSession(userData);
+
+        // Jika semua validasi berhasil, kirim status sukses
+        return {
+          success: true,
+          sessionId: sessionId,
+          data: userData
+        };
+      }
+    }
+    
+    // Jika nomor peserta atau password yang salah
+    return {
+      success: false,
+      message: 'Nomor peserta atau password salah!'
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message: 'Terjadi kesalahan: ' + error.message
+    };
+  }
+}
+
+// ==================== FUNGSI LOAD SOAL ====================
+
+/**
+ * Memuat soal dari sheet. Fungsi ini tidak perlu diubah karena logika
+ * gambar ditangani sepenuhnya di sisi klien (Ujian.html).
+ */
+function loadSoal() {
+  try {
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const sheetSoal = ss.getSheetByName('soal');
+    const data = sheetSoal.getDataRange().getValues();
+    
+    const soalArray = [];
+    for (let i = 1; i < data.length; i++) {
+      soalArray.push({
+        no: data[i][0],
+        pertanyaan: data[i][1],
+        opsiA: data[i][2],
+        opsiB: data[i][3],
+        opsiC: data[i][4],
+        opsiD: data[i][5],
+        jawaban: data[i][6]
+      });
+    }
+    
+    return shuffleArray(soalArray);
+  } catch (error) {
+    return {
+      error: true,
+      message: 'Gagal memuat soal: ' + error.message
+    };
+  }
+}
+
+// ==================== FUNGSI SUBMIT JAWABAN ====================
+function submitJawaban(noPeserta, jawabanPeserta, alasan) {
+  try {
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const sheetSoal = ss.getSheetByName('soal');
+    const sheetPeserta = ss.getSheetByName('peserta');
+    
+    const dataSoal = sheetSoal.getDataRange().getValues();
+    const kunciJawaban = {};
+    let namaPeserta = '';
+
+    // 1. BUAT PETA (MAP) UNTUK SEMUA SOAL AGAR MUDAH DICARI
+    // Ini akan menyimpan semua detail soal berdasarkan nomor soalnya.
+    const soalMap = {};
+    for (let i = 1; i < dataSoal.length; i++) {
+      const noSoal = dataSoal[i][0]; // Kolom A: Nomor Soal
+      soalMap[noSoal] = {
+        opsiA: dataSoal[i][2], // Kolom C: Opsi A
+        opsiB: dataSoal[i][3], // Kolom D: Opsi B
+        opsiC: dataSoal[i][4], // Kolom E: Opsi C
+        opsiD: dataSoal[i][5]  // Kolom F: Opsi D
+      };
+    }
+
+    // Membuat kunci jawaban (logika ini tidak berubah)
+    for (let i = 1; i < dataSoal.length; i++) {
+      const noSoal = dataSoal[i][0];
+      const jawabanBenar = String(dataSoal[i][6]);
+      const opsiA = String(dataSoal[i][2]);
+      const opsiB = String(dataSoal[i][3]);
+      const opsiC = String(dataSoal[i][4]);
+      const opsiD = String(dataSoal[i][5]);
+      if (jawabanBenar == opsiA) {
+        kunciJawaban[noSoal] = 'A';
+      } else if (jawabanBenar == opsiB) {
+        kunciJawaban[noSoal] = 'B';
+      } else if (jawabanBenar == opsiC) {
+        kunciJawaban[noSoal] = 'C';
+      } else if (jawabanBenar == opsiD) {
+        kunciJawaban[noSoal] = 'D';
+      }
+    }
+    
+    // Menghitung skor (logika ini tidak berubah)
+    let benar = 0;
+    for (let noSoal in jawabanPeserta) {
+      if (jawabanPeserta[noSoal] == kunciJawaban[noSoal]) {
+        benar++;
+      }
+    }
+    
+    const totalSoal = dataSoal.length - 1;
+    const jumlahDijawab = Object.keys(jawabanPeserta).length;
+    const nilai = totalSoal > 0 ? (benar / totalSoal) * 100 : 0;
+    
+    // Memperbarui sheet 'peserta' (logika ini tidak berubah)
+    const dataPeserta = sheetPeserta.getDataRange().getValues();
+    for (let i = 1; i < dataPeserta.length; i++) {
+      if (dataPeserta[i][0] == noPeserta) {
+        namaPeserta = dataPeserta[i][1];
+        const statusUjian = (alasan === 'Anda Beralih Tab!') ? 'tidak selesai' : 'selesai';
+        sheetPeserta.getRange(i + 1, 4).setValue(statusUjian);
+        sheetPeserta.getRange(i + 1, 5).setValue(nilai.toFixed(2));
+        break;
+      }
+    }
+
+    // =======================================================
+    // --- FUNGSI MENYIMPAN REKAPAN JAWABAN (DIMODIFIKASI) ---
+    // =======================================================
+    let rekapSheet = ss.getSheetByName('rekap');
+    if (!rekapSheet) {
+      rekapSheet = ss.insertSheet('rekap');
+    }
+    
+    // Ambil daftar nomor soal dan urutkan untuk header yang konsisten
+    const daftarNomorSoal = Object.keys(soalMap).sort((a, b) => a - b);
+
+    // Membuat header jika sheet rekap masih kosong
+    if (rekapSheet.getLastRow() === 0) {
+      const header = ["Timestamp", "Nomor Peserta", "Nama Peserta"];
+      daftarNomorSoal.forEach(noSoal => {
+        header.push("Jawaban Soal " + noSoal);
+      });
+      header.push("Nilai Akhir");
+      rekapSheet.appendRow(header);
+    }
+    
+    // Menyiapkan baris data untuk rekapan
+    const rekapData = [new Date(), noPeserta, namaPeserta];
+    
+    // Loop melalui setiap nomor soal yang ada
+    daftarNomorSoal.forEach(noSoal => {
+      const pilihanHuruf = jawabanPeserta[noSoal]; // misal: 'A'
+      
+      if (pilihanHuruf) {
+        let pilihanTeks = '';
+        // Cocokkan huruf jawaban dengan teks opsinya dari peta soal
+        switch (pilihanHuruf) {
+          case 'A': pilihanTeks = soalMap[noSoal].opsiA; break;
+          case 'B': pilihanTeks = soalMap[noSoal].opsiB; break;
+          case 'C': pilihanTeks = soalMap[noSoal].opsiC; break;
+          case 'D': pilihanTeks = soalMap[noSoal].opsiD; break;
+        }
+        // Gabungkan menjadi format "A. Teks Jawaban"
+        rekapData.push(`${pilihanHuruf}. ${pilihanTeks}`);
+      } else {
+        // Jika tidak dijawab, isi dengan strip
+        rekapData.push("-");
+      }
+    });
+
+    rekapData.push(nilai.toFixed(2));
+    
+    // Menambahkan data ke sheet rekap
+    rekapSheet.appendRow(rekapData);
+    // =======================================================
+    
+    return {
+      success: true,
+      nilai: nilai.toFixed(2),
+      benar: benar,
+      salah: jumlahDijawab - benar,
+      totalSoal: totalSoal
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message: 'Gagal menyimpan jawaban: ' + error.message
+    };
+  }
+}
+
+// ==================== FUNGSI HELPER ====================
+
+function getWaktuUjian() {
+  return WAKTU_UJIAN;
+}
+
+function shuffleArray(array) {
+  const newArray = [...array];
+  for (let i = newArray.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [newArray[i], newArray[j]] = [newArray[j], newArray[i]];
+  }
+  return newArray;
+}
